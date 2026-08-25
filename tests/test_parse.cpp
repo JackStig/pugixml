@@ -494,6 +494,36 @@ TEST(parse_pcdata_trim_empty)
 	}
 }
 
+TEST(parse_pcdata_fragment_combinations)
+{
+	struct test_data_t
+	{
+		unsigned int flags;
+		const char_t* result;
+	};
+
+	test_data_t test_data[] =
+	{
+		{ 0, STR("pre &amp; mid\r\n post ") },
+		{ parse_escapes, STR("pre & mid\r\n post ") },
+		{ parse_eol, STR("pre &amp; mid\n post ") },
+		{ parse_eol | parse_escapes, STR("pre & mid\n post ") },
+		{ parse_trim_pcdata, STR("pre &amp; mid\r\n post") },
+		{ parse_trim_pcdata | parse_escapes, STR("pre & mid\r\n post") },
+		{ parse_trim_pcdata | parse_eol, STR("pre &amp; mid\n post") },
+		{ parse_trim_pcdata | parse_eol | parse_escapes, STR("pre & mid\n post") }
+	};
+
+	for (size_t i = 0; i < sizeof(test_data) / sizeof(test_data[0]); ++i)
+	{
+		const test_data_t& td = test_data[i];
+
+		xml_document doc;
+		CHECK(doc.load_string(STR("pre &amp; mid\r\n post "), parse_fragment | td.flags));
+		CHECK_STRING(doc.text().get(), td.result);
+	}
+}
+
 TEST(parse_escapes_skip)
 {
 	xml_document doc;
@@ -735,6 +765,43 @@ TEST(parse_attribute_termination_error)
 				flags |= (wconv ? parse_wconv_attribute : 0);
 
 				CHECK(doc.load_string(STR("<node id='value"), flags).status == status_bad_attribute);
+			}
+}
+
+TEST(parse_attribute_termination_error_escapes)
+{
+	xml_document doc;
+
+	for (int wnorm = 0; wnorm < 2; ++wnorm)
+		for (int eol = 0; eol < 2; ++eol)
+			for (int wconv = 0; wconv < 2; ++wconv)
+			{
+				unsigned int flags = parse_minimal | parse_escapes;
+
+				flags |= (wnorm ? parse_wnorm_attribute : 0);
+				flags |= (eol ? parse_eol : 0);
+				flags |= (wconv ? parse_wconv_attribute : 0);
+
+				CHECK(doc.load_string(STR("<node id='value"), flags).status == status_bad_attribute);
+			}
+}
+
+TEST(parse_attribute_ampersand_no_escapes)
+{
+	xml_document doc;
+
+	for (int wnorm = 0; wnorm < 2; ++wnorm)
+		for (int eol = 0; eol < 2; ++eol)
+			for (int wconv = 0; wconv < 2; ++wconv)
+			{
+				unsigned int flags = parse_minimal;
+
+				flags |= (wnorm ? parse_wnorm_attribute : 0);
+				flags |= (eol ? parse_eol : 0);
+				flags |= (wconv ? parse_wconv_attribute : 0);
+
+				CHECK(doc.load_string(STR("<node id='x&amp;y'/>"), flags));
+				CHECK_STRING(doc.child(STR("node")).attribute(STR("id")).value(), STR("x&amp;y"));
 			}
 }
 
