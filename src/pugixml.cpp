@@ -284,6 +284,25 @@ PUGI__NS_BEGIN
 	};
 PUGI__NS_END
 
+#if defined(PUGIXML_COMPACT) || !defined(PUGIXML_NO_XPATH)
+// pointer hashing
+PUGI__NS_BEGIN
+	PUGI__FN PUGI__UNSIGNED_OVERFLOW unsigned int hash_pointer(const void* key)
+	{
+		unsigned int h = static_cast<unsigned int>(reinterpret_cast<uintptr_t>(key));
+
+		// MurmurHash3 32-bit finalizer
+		h ^= h >> 16;
+		h *= 0x85ebca6bu;
+		h ^= h >> 13;
+		h *= 0xc2b2ae35u;
+		h ^= h >> 16;
+
+		return h;
+	}
+PUGI__NS_END
+#endif
+
 #ifdef PUGIXML_COMPACT
 PUGI__NS_BEGIN
 	class compact_hash_table
@@ -359,7 +378,7 @@ PUGI__NS_BEGIN
 			assert(_capacity > 0);
 
 			size_t hashmod = _capacity - 1;
-			size_t bucket = hash(key) & hashmod;
+			size_t bucket = hash_pointer(key) & hashmod;
 
 			for (size_t probe = 0; probe <= hashmod; ++probe)
 			{
@@ -374,20 +393,6 @@ PUGI__NS_BEGIN
 
 			assert(false && "Hash table is full"); // unreachable
 			return 0;
-		}
-
-		static PUGI__UNSIGNED_OVERFLOW unsigned int hash(const void* key)
-		{
-			unsigned int h = static_cast<unsigned int>(reinterpret_cast<uintptr_t>(key));
-
-			// MurmurHash3 32-bit finalizer
-			h ^= h >> 16;
-			h *= 0x85ebca6bu;
-			h ^= h >> 13;
-			h *= 0xc2b2ae35u;
-			h ^= h >> 16;
-
-			return h;
 		}
 	};
 
@@ -1905,14 +1910,37 @@ PUGI__NS_BEGIN
 		return *reinterpret_cast<unsigned char*>(&ui) == 1;
 	}
 
+	PUGI__FN xml_encoding get_native_utf16_encoding()
+	{
+		return is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
+	}
+
+	PUGI__FN xml_encoding get_native_utf32_encoding()
+	{
+		return is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+	}
+
 	PUGI__FN xml_encoding get_wchar_encoding()
 	{
 		PUGI__STATIC_ASSERT(sizeof(wchar_t) == 2 || sizeof(wchar_t) == 4);
 
 		if (sizeof(wchar_t) == 2)
-			return is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
+			return get_native_utf16_encoding();
 		else
-			return is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+			return get_native_utf32_encoding();
+	}
+
+	// resolve wchar/utf16/utf32 encodings into an encoding with specific size and endianness; encoding_auto is returned as is
+	PUGI__FN xml_encoding get_explicit_encoding(xml_encoding encoding)
+	{
+		// replace wchar encoding with utf implementation
+		if (encoding == encoding_wchar) return get_wchar_encoding();
+
+		// replace utf16/utf32 encoding with utf16/utf32 with specific endianness
+		if (encoding == encoding_utf16) return get_native_utf16_encoding();
+		if (encoding == encoding_utf32) return get_native_utf32_encoding();
+
+		return encoding;
 	}
 
 	PUGI__FN bool parse_declaration_encoding(const uint8_t* data, size_t size, const uint8_t*& out_encoding, size_t& out_length)
@@ -2019,17 +2047,10 @@ PUGI__NS_BEGIN
 
 	PUGI__FN xml_encoding get_buffer_encoding(xml_encoding encoding, const void* contents, size_t size)
 	{
-		// replace wchar encoding with utf implementation
-		if (encoding == encoding_wchar) return get_wchar_encoding();
-
-		// replace utf16 encoding with utf16 with specific endianness
-		if (encoding == encoding_utf16) return is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
-
-		// replace utf32 encoding with utf32 with specific endianness
-		if (encoding == encoding_utf32) return is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+		xml_encoding explicit_encoding = get_explicit_encoding(encoding);
 
 		// only do autodetection if no explicit encoding is requested
-		if (encoding != encoding_auto) return encoding;
+		if (explicit_encoding != encoding_auto) return explicit_encoding;
 
 		// try to guess encoding (based on XML specification, Appendix F.1)
 		const uint8_t* data = static_cast<const uint8_t*>(contents);
@@ -2146,7 +2167,7 @@ PUGI__NS_BEGIN
 		// source encoding is utf16
 		if (encoding == encoding_utf16_be || encoding == encoding_utf16_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
+			xml_encoding native_encoding = get_native_utf16_encoding();
 
 			return (native_encoding == encoding) ?
 				convert_buffer_generic(out_buffer, out_length, contents, size, utf16_decoder<opt_false>()) :
@@ -2156,7 +2177,7 @@ PUGI__NS_BEGIN
 		// source encoding is utf32
 		if (encoding == encoding_utf32_be || encoding == encoding_utf32_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+			xml_encoding native_encoding = get_native_utf32_encoding();
 
 			return (native_encoding == encoding) ?
 				convert_buffer_generic(out_buffer, out_length, contents, size, utf32_decoder<opt_false>()) :
@@ -2251,7 +2272,7 @@ PUGI__NS_BEGIN
 		// source encoding is utf16
 		if (encoding == encoding_utf16_be || encoding == encoding_utf16_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
+			xml_encoding native_encoding = get_native_utf16_encoding();
 
 			return (native_encoding == encoding) ?
 				convert_buffer_generic(out_buffer, out_length, contents, size, utf16_decoder<opt_false>()) :
@@ -2261,7 +2282,7 @@ PUGI__NS_BEGIN
 		// source encoding is utf32
 		if (encoding == encoding_utf32_be || encoding == encoding_utf32_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+			xml_encoding native_encoding = get_native_utf32_encoding();
 
 			return (native_encoding == encoding) ?
 				convert_buffer_generic(out_buffer, out_length, contents, size, utf32_decoder<opt_false>()) :
@@ -3562,17 +3583,10 @@ PUGI__NS_BEGIN
 
 	PUGI__FN xml_encoding get_write_encoding(xml_encoding encoding)
 	{
-		// replace wchar encoding with utf implementation
-		if (encoding == encoding_wchar) return get_wchar_encoding();
-
-		// replace utf16 encoding with utf16 with specific endianness
-		if (encoding == encoding_utf16) return is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
-
-		// replace utf32 encoding with utf32 with specific endianness
-		if (encoding == encoding_utf32) return is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+		xml_encoding explicit_encoding = get_explicit_encoding(encoding);
 
 		// only do autodetection if no explicit encoding is requested
-		if (encoding != encoding_auto) return encoding;
+		if (explicit_encoding != encoding_auto) return explicit_encoding;
 
 		// assume utf8 encoding
 		return encoding_utf8;
@@ -3628,7 +3642,7 @@ PUGI__NS_BEGIN
 		// convert to utf16
 		if (encoding == encoding_utf16_be || encoding == encoding_utf16_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
+			xml_encoding native_encoding = get_native_utf16_encoding();
 
 			return convert_buffer_output_generic(r_u16, data, length, wchar_decoder(), utf16_writer(), native_encoding != encoding);
 		}
@@ -3636,7 +3650,7 @@ PUGI__NS_BEGIN
 		// convert to utf32
 		if (encoding == encoding_utf32_be || encoding == encoding_utf32_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+			xml_encoding native_encoding = get_native_utf32_encoding();
 
 			return convert_buffer_output_generic(r_u32, data, length, wchar_decoder(), utf32_writer(), native_encoding != encoding);
 		}
@@ -3669,14 +3683,14 @@ PUGI__NS_BEGIN
 	{
 		if (encoding == encoding_utf16_be || encoding == encoding_utf16_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf16_le : encoding_utf16_be;
+			xml_encoding native_encoding = get_native_utf16_encoding();
 
 			return convert_buffer_output_generic(r_u16, data, length, utf8_decoder(), utf16_writer(), native_encoding != encoding);
 		}
 
 		if (encoding == encoding_utf32_be || encoding == encoding_utf32_le)
 		{
-			xml_encoding native_encoding = is_little_endian() ? encoding_utf32_le : encoding_utf32_be;
+			xml_encoding native_encoding = get_native_utf32_encoding();
 
 			return convert_buffer_output_generic(r_u32, data, length, utf8_decoder(), utf32_writer(), native_encoding != encoding);
 		}
@@ -4382,6 +4396,47 @@ PUGI__NS_BEGIN
 
 			cur = cur.parent();
 		}
+
+		return true;
+	}
+
+	PUGI__FN bool is_child_of(xml_node_struct* node, xml_node_struct* parent)
+	{
+		return node && node->parent == parent;
+	}
+
+	// reserve allocator space and allocate a new attribute in the document that owns node; returns 0 on failure
+	PUGI__FN xml_attribute_struct* allocate_attribute_in(xml_node_struct* node)
+	{
+		assert(node);
+
+		xml_allocator& alloc = get_allocator(node);
+		if (!alloc.reserve()) return 0;
+
+		return allocate_attribute(alloc);
+	}
+
+	// reserve allocator space and allocate a new node in the document that owns node; returns 0 on failure
+	PUGI__FN xml_node_struct* allocate_node_in(xml_node_struct* node, xml_node_type type)
+	{
+		assert(node);
+
+		xml_allocator& alloc = get_allocator(node);
+		if (!alloc.reserve()) return 0;
+
+		return allocate_node(alloc, type);
+	}
+
+	// reserve allocator space and prepare the document that owns node for a subtree move; returns false on failure
+	PUGI__FN bool prepare_move(xml_node_struct* node)
+	{
+		assert(node);
+
+		xml_allocator& alloc = get_allocator(node);
+		if (!alloc.reserve()) return false;
+
+		// disable document_buffer_order optimization since moving nodes around changes document order without changing buffer pointers
+		get_document(node).header |= xml_memory_page_contents_shared_mask;
 
 		return true;
 	}
@@ -5674,10 +5729,7 @@ namespace pugi
 	{
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::append_attribute(a._attr, _root);
@@ -5691,10 +5743,7 @@ namespace pugi
 	{
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::prepend_attribute(a._attr, _root);
@@ -5709,10 +5758,7 @@ namespace pugi
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 		if (!attr || !impl::is_attribute_of(attr._attr, _root)) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::insert_attribute_after(a._attr, attr._attr, _root);
@@ -5727,10 +5773,7 @@ namespace pugi
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 		if (!attr || !impl::is_attribute_of(attr._attr, _root)) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::insert_attribute_before(a._attr, attr._attr, _root);
@@ -5745,10 +5788,7 @@ namespace pugi
 		if (!proto) return xml_attribute();
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::append_attribute(a._attr, _root);
@@ -5762,10 +5802,7 @@ namespace pugi
 		if (!proto) return xml_attribute();
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::prepend_attribute(a._attr, _root);
@@ -5780,10 +5817,7 @@ namespace pugi
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 		if (!attr || !impl::is_attribute_of(attr._attr, _root)) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::insert_attribute_after(a._attr, attr._attr, _root);
@@ -5798,10 +5832,7 @@ namespace pugi
 		if (!impl::allow_insert_attribute(type())) return xml_attribute();
 		if (!attr || !impl::is_attribute_of(attr._attr, _root)) return xml_attribute();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_attribute();
-
-		xml_attribute a(impl::allocate_attribute(alloc));
+		xml_attribute a(impl::allocate_attribute_in(_root));
 		if (!a) return xml_attribute();
 
 		impl::insert_attribute_before(a._attr, attr._attr, _root);
@@ -5814,10 +5845,7 @@ namespace pugi
 	{
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::append_node(n._root, _root);
@@ -5831,10 +5859,7 @@ namespace pugi
 	{
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::prepend_node(n._root, _root);
@@ -5847,12 +5872,9 @@ namespace pugi
 	PUGI__FN xml_node xml_node::insert_child_before(xml_node_type type_, const xml_node& node)
 	{
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
-		if (!node._root || node._root->parent != _root) return xml_node();
+		if (!impl::is_child_of(node._root, _root)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::insert_node_before(n._root, node._root);
@@ -5865,12 +5887,9 @@ namespace pugi
 	PUGI__FN xml_node xml_node::insert_child_after(xml_node_type type_, const xml_node& node)
 	{
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
-		if (!node._root || node._root->parent != _root) return xml_node();
+		if (!impl::is_child_of(node._root, _root)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::insert_node_after(n._root, node._root);
@@ -5921,10 +5940,7 @@ namespace pugi
 		xml_node_type type_ = proto.type();
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::append_node(n._root, _root);
@@ -5938,10 +5954,7 @@ namespace pugi
 		xml_node_type type_ = proto.type();
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::prepend_node(n._root, _root);
@@ -5954,12 +5967,9 @@ namespace pugi
 	{
 		xml_node_type type_ = proto.type();
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
-		if (!node._root || node._root->parent != _root) return xml_node();
+		if (!impl::is_child_of(node._root, _root)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::insert_node_after(n._root, node._root);
@@ -5972,12 +5982,9 @@ namespace pugi
 	{
 		xml_node_type type_ = proto.type();
 		if (!impl::allow_insert_child(type(), type_)) return xml_node();
-		if (!node._root || node._root->parent != _root) return xml_node();
+		if (!impl::is_child_of(node._root, _root)) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		xml_node n(impl::allocate_node(alloc, type_));
+		xml_node n(impl::allocate_node_in(_root, type_));
 		if (!n) return xml_node();
 
 		impl::insert_node_before(n._root, node._root);
@@ -5989,12 +5996,7 @@ namespace pugi
 	PUGI__FN xml_node xml_node::append_move(const xml_node& moved)
 	{
 		if (!impl::allow_move(*this, moved)) return xml_node();
-
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		// disable document_buffer_order optimization since moving nodes around changes document order without changing buffer pointers
-		impl::get_document(_root).header |= impl::xml_memory_page_contents_shared_mask;
+		if (!impl::prepare_move(_root)) return xml_node();
 
 		impl::remove_node(moved._root);
 		impl::append_node(moved._root, _root);
@@ -6005,12 +6007,7 @@ namespace pugi
 	PUGI__FN xml_node xml_node::prepend_move(const xml_node& moved)
 	{
 		if (!impl::allow_move(*this, moved)) return xml_node();
-
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		// disable document_buffer_order optimization since moving nodes around changes document order without changing buffer pointers
-		impl::get_document(_root).header |= impl::xml_memory_page_contents_shared_mask;
+		if (!impl::prepare_move(_root)) return xml_node();
 
 		impl::remove_node(moved._root);
 		impl::prepend_node(moved._root, _root);
@@ -6021,14 +6018,10 @@ namespace pugi
 	PUGI__FN xml_node xml_node::insert_move_after(const xml_node& moved, const xml_node& node)
 	{
 		if (!impl::allow_move(*this, moved)) return xml_node();
-		if (!node._root || node._root->parent != _root) return xml_node();
+		if (!impl::is_child_of(node._root, _root)) return xml_node();
 		if (moved._root == node._root) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		// disable document_buffer_order optimization since moving nodes around changes document order without changing buffer pointers
-		impl::get_document(_root).header |= impl::xml_memory_page_contents_shared_mask;
+		if (!impl::prepare_move(_root)) return xml_node();
 
 		impl::remove_node(moved._root);
 		impl::insert_node_after(moved._root, node._root);
@@ -6039,14 +6032,10 @@ namespace pugi
 	PUGI__FN xml_node xml_node::insert_move_before(const xml_node& moved, const xml_node& node)
 	{
 		if (!impl::allow_move(*this, moved)) return xml_node();
-		if (!node._root || node._root->parent != _root) return xml_node();
+		if (!impl::is_child_of(node._root, _root)) return xml_node();
 		if (moved._root == node._root) return xml_node();
 
-		impl::xml_allocator& alloc = impl::get_allocator(_root);
-		if (!alloc.reserve()) return xml_node();
-
-		// disable document_buffer_order optimization since moving nodes around changes document order without changing buffer pointers
-		impl::get_document(_root).header |= impl::xml_memory_page_contents_shared_mask;
+		if (!impl::prepare_move(_root)) return xml_node();
 
 		impl::remove_node(moved._root);
 		impl::insert_node_before(moved._root, node._root);
@@ -6101,7 +6090,7 @@ namespace pugi
 
 	PUGI__FN bool xml_node::remove_child(const xml_node& n)
 	{
-		if (!_root || !n._root || n._root->parent != _root) return false;
+		if (!_root || !impl::is_child_of(n._root, _root)) return false;
 
 		impl::xml_allocator& alloc = impl::get_allocator(_root);
 		if (!alloc.reserve()) return false;
@@ -7551,14 +7540,7 @@ PUGI__NS_BEGIN
 	{
 		assert(key);
 
-		unsigned int h = static_cast<unsigned int>(reinterpret_cast<uintptr_t>(key));
-
-		// MurmurHash3 32-bit finalizer
-		h ^= h >> 16;
-		h *= 0x85ebca6bu;
-		h ^= h >> 13;
-		h *= 0xc2b2ae35u;
-		h ^= h >> 16;
+		unsigned int h = hash_pointer(key);
 
 		size_t hashmod = size - 1;
 		size_t bucket = h & hashmod;
