@@ -406,6 +406,47 @@ TEST(write_encoding_huge_invalid)
 }
 #endif
 
+TEST(write_encodings_ascii_run)
+{
+	static char s_ascii[] = "<AsciiRun0123456789abcdefghijklmnopqrstuvwxyz/>";
+
+	xml_document doc;
+	CHECK(doc.load_buffer(s_ascii, sizeof(s_ascii), parse_default, encoding_utf8));
+
+	std::string s_utf8 = write_narrow(doc, format_default, encoding_utf8);
+	CHECK(s_utf8 == "<AsciiRun0123456789abcdefghijklmnopqrstuvwxyz />\n");
+
+	std::string s_utf16_le, s_utf16_be, s_utf32_le, s_utf32_be;
+
+	for (size_t i = 0; i < s_utf8.size(); ++i)
+	{
+		char ch = s_utf8[i];
+
+		s_utf16_le += ch; s_utf16_le += '\x00';
+		s_utf16_be += '\x00'; s_utf16_be += ch;
+		s_utf32_le += ch; s_utf32_le += std::string("\x00\x00\x00", 3);
+		s_utf32_be += std::string("\x00\x00\x00", 3); s_utf32_be += ch;
+	}
+
+	CHECK(write_narrow(doc, format_default, encoding_utf16_le) == s_utf16_le);
+	CHECK(write_narrow(doc, format_default, encoding_utf16_be) == s_utf16_be);
+	CHECK(write_narrow(doc, format_default, encoding_utf32_le) == s_utf32_le);
+	CHECK(write_narrow(doc, format_default, encoding_utf32_be) == s_utf32_be);
+	CHECK(write_narrow(doc, format_default, encoding_latin1) == s_utf8);
+}
+
+#ifndef PUGIXML_WCHAR_MODE
+TEST(write_encodings_invalid_utf8)
+{
+	xml_document doc;
+	doc.append_child(node_pcdata).set_value("a\xb0z");
+
+	CHECK(write_narrow(doc, format_raw, encoding_utf16_be) == std::string("\0a\0z", 4));
+	CHECK(write_narrow(doc, format_raw, encoding_utf32_be) == std::string("\0\0\0a\0\0\0z", 8));
+	CHECK(write_narrow(doc, format_raw, encoding_latin1) == "az");
+}
+#endif
+
 TEST(write_unicode_escape)
 {
 	char s_utf8[] = "<\xE2\x82\xAC \xC2\xA2='\"\xF0\xA4\xAD\xA2&#x0a;\"'>&amp;\x14\xF0\xA4\xAD\xA2&lt;</\xE2\x82\xAC>";

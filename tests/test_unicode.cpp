@@ -71,6 +71,14 @@ TEST(as_wide_invalid)
 	CHECK(b5 == L"\nbcd");
 }
 
+TEST(as_wide_valid_ascii_long)
+{
+	std::string s = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+	CHECK(as_wide(s) == L"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+	CHECK(as_wide(s.c_str()) == L"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+}
+
 TEST(as_wide_string)
 {
     std::string s = "abcd";
